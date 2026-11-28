@@ -1,0 +1,115 @@
+# nginx-specific semgrep rules.
+#
+# These target nginx idioms the generic tools cannot know: pool allocators
+# that return NULL, ngx_str_t that is not NUL-terminated, %s vs %V in
+# ngx_sprintf, and allocation sizes that can overflow.
+
+rules:
+  - id: ngx-alloc-unchecked
+    languages: [c]
+    severity: WARNING
+    message: >-
+      $F() can return NULL, and nothing after this assignment tests $X
+      (or returns it to a caller that might).
+    patterns:
+      - pattern: $X = $F(...);
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^ngx_(palloc|pnalloc|pcalloc|pmemalign|alloc|calloc|array_push|array_push_n|list_push|array_create|list_create|create_pool|create_temp_buf|calloc_buf|alloc_chain_link|pstrdup|slab_alloc|slab_alloc_locked|slab_calloc|slab_calloc_locked)$
+      - pattern-not-inside: |
+          $X = $F(...);
+          ...
+          if (<... $X ...>) { ... }
+      - pattern-not-inside: |
+          $X = $F(...);
+          ...
+          if (<... $X ...>) { ... } else { ... }
+      - pattern-not-inside: |
+          $X = $F(...);
+          ...
+          return $X;
+      - pattern-not-inside: |
+          $X = $F(...);
+          ...
+          return <... $X ...>;
+
+  - id: ngx-str-data-as-cstring
+    languages: [c]
+    severity: WARNING
+    message: >-
+      ngx_str_t data is not NUL-terminated in general; passing $S.data to
+      $F() reads until a NUL. Compare with an explicit length.
+    patterns:
+      - pattern-either:
+          - pattern: $F($S.data, ...)
+          - pattern: $F($S->data, ...)
+          - pattern: $F($A, $S.data, ...)
+          - pattern: $F($A, $S->data, ...)
+      # Directive arguments (value[i]) are NUL-terminated by the config
+      # tokenizer, and "s.len = strlen(s.data)" follows building one.
+      - pattern-not: $F($V[$I].data, ...)
+      - pattern-not: $F($A, $V[$I].data, ...)
+      - pattern-not-inside: $S.len = $F($S.data)
+      - pattern-not-inside: $S->len = $F($S->data)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(ngx_strcmp|ngx_strstr|ngx_strlen|ngx_strchr|strcmp|strlen|strstr|strchr|strcasecmp|atoi|strtol|strtoul)$
+
+  - id: ngx-sprintf-percent-s
+    languages: [c]
+    severity: INFO
+    message: >-
+      "%s" in an ngx_*printf format needs a NUL-terminated string; for
+      ngx_str_t use "%V" (or "%*s" with an explicit length).
+    patterns:
+      - pattern-either:
+          - pattern: ngx_sprintf($B, "$FMT", ...)
+          - pattern: ngx_snprintf($B, $N, "$FMT", ...)
+          - pattern: ngx_slprintf($B, $L, "$FMT", ...)
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: (?<!%)%s
+
+  - id: ngx-alloc-size-multiplication
+    languages: [c]
+    severity: INFO
+    message: >-
+      Allocation size is a product; check $A * $B cannot overflow.
+    patterns:
+      - pattern-either:
+          - pattern: ngx_palloc($P, $A * $B)
+          - pattern: ngx_pnalloc($P, $A * $B)
+          - pattern: ngx_pcalloc($P, $A * $B)
+          - pattern: ngx_alloc($A * $B, $L)
+          - pattern: ngx_calloc($A * $B, $L)
+      - metavariable-pattern:
+          metavariable: $A
+          patterns:
+            - pattern-not: sizeof(...)
+      - metavariable-pattern:
+          metavariable: $B
+          patterns:
+            - pattern-not: sizeof(...)
+
+  - id: libc-unsafe-string
+    languages: [c]
+    severity: WARNING
+    message: $F() has no bounds; nginx code should use the ngx_cpystrn/ngx_*printf family.
+    patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(strcpy|strcat|sprintf|vsprintf|gets|stpcpy)$
+
+  - id: ngx-memcpy-len-from-input
+    languages: [c]
+    severity: INFO
+    message: >-
+      Copy length comes from $S.len of one string into a buffer sized from
+      something else; confirm the destination was sized from $S.len.
+    patterns:
+      - pattern-either:
+          - pattern: ngx_memcpy($D, $X.data, $S.len)
+          - pattern: ngx_cpymem($D, $X.data, $S.len)
+      - metavariable-comparison:
+          comparison: str($X) != str($S)

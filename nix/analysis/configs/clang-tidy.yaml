@@ -1,0 +1,37 @@
+# clang-tidy for nginx: bug-finding families only.
+#
+# nginx's style (K&R C, short names, goto cleanup, magic HTTP constants,
+# u_char * arithmetic) trips most readability/modernize checks, so those are
+# left out rather than filtered afterwards.
+---
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-redundant-expression,
+  misc-misleading-identifier,
+  misc-misleading-bidirectional,
+  misc-definitions-in-headers,
+  performance-*,
+  portability-*,
+  readability-misleading-indentation,
+  readability-suspicious-call-argument,
+  readability-duplicate-include,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-macro-parentheses,
+  -bugprone-switch-missing-default-case,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -cert-err33-c
+
+# nginx headers only (the compile-DB tree is .../tree/src/...); dependency
+# headers come in via -isystem and are skipped.
+HeaderFilterRegex: '/tree/src/'
+
+WarningsAsErrors: ''
