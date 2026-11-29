@@ -26,9 +26,10 @@ let
     "parse_url"
     "proxy_protocol"
     "core_string"
+    "http2_hpack"
   ];
 
-  seeds = import ./seeds.nix;
+  seeds = import ./seeds.nix { inherit lib; };
 
   runSeconds = 30;
 
