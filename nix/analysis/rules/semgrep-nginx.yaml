@@ -3,6 +3,9 @@
 # These target nginx idioms the generic tools cannot know: pool allocators
 # that return NULL, ngx_str_t that is not NUL-terminated, %s vs %V in
 # ngx_sprintf, and allocation sizes that can overflow.
+#
+# semgrep-nginx.c next to this file holds positive (ruleid) and negative
+# (ok) cases for each rule; analysis-semgrep runs `semgrep --test` first.
 
 rules:
   - id: ngx-alloc-unchecked
@@ -32,6 +35,20 @@ rules:
           $X = $F(...);
           ...
           return <... $X ...>;
+      # The same check, with the allocation right after a goto label.
+      - pattern-not-inside: |
+          $L:
+          $X = $F(...);
+          ...
+          if (<... $X ...>) { ... }
+      # Allocated in one branch, checked after it.
+      - pattern-not-inside: |
+          if ($C) { ... $X = $F(...); ... }
+          ...
+          if (<... $X ...>) { ... }
+      # Push into a preallocated, still empty array cannot fail.
+      - pattern-not-inside: |
+          if ($A.nelts == 0) { ... $X = ngx_array_push(&$A); ... }
 
   - id: ngx-str-data-as-cstring
     languages: [c]
@@ -40,17 +57,30 @@ rules:
       ngx_str_t data is not NUL-terminated in general; passing $S.data to
       $F() reads until a NUL. Compare with an explicit length.
     patterns:
-      - pattern-either:
-          - pattern: $F($S.data, ...)
-          - pattern: $F($S->data, ...)
-          - pattern: $F($A, $S.data, ...)
-          - pattern: $F($A, $S->data, ...)
       # Directive arguments (value[i]) are NUL-terminated by the config
-      # tokenizer, and "s.len = strlen(s.data)" follows building one.
-      - pattern-not: $F($V[$I].data, ...)
-      - pattern-not: $F($A, $V[$I].data, ...)
-      - pattern-not-inside: $S.len = $F($S.data)
-      - pattern-not-inside: $S->len = $F($S->data)
+      # tokenizer, and so is anything copied, offset or pointed to from
+      # them. "s.len = strlen(s.data)" follows building a C string.
+      # "$S.data" also matches "p->data" in semgrep's C mode, so the
+      # struct branch skips pointer access and the pointer branch has
+      # its own exclusions.
+      - pattern-either:
+          - patterns:
+              - pattern: $F(..., $S.data, ...)
+              - pattern-not: $F(..., $P->data, ...)
+              - pattern-not: $F(..., $V[$I].data, ...)
+              - pattern-not-inside: $S.len = $F($S.data)
+              - pattern-not-inside: |
+                  $S.data = $V[$I].data + $N;
+                  ...
+              - pattern-not-inside: |
+                  $S = $V[$I];
+                  ...
+          - patterns:
+              - pattern: $F(..., $S->data, ...)
+              - pattern-not-inside: $S->len = $F($S->data)
+              - pattern-not-inside: |
+                  $S = &$V[$I];
+                  ...
       - metavariable-regex:
           metavariable: $F
           regex: ^(ngx_strcmp|ngx_strstr|ngx_strlen|ngx_strchr|strcmp|strlen|strstr|strchr|strcasecmp|atoi|strtol|strtoul)$
@@ -59,16 +89,21 @@ rules:
     languages: [c]
     severity: INFO
     message: >-
-      "%s" in an ngx_*printf format needs a NUL-terminated string; for
-      ngx_str_t use "%V" (or "%*s" with an explicit length).
+      "%s" in an ngx_*printf format needs a NUL-terminated string, but
+      $S.data is ngx_str_t data; use "%V" (or "%*s" with an explicit
+      length).
     patterns:
+      # Only ngx_str_t data: literals and static tables are C strings.
       - pattern-either:
-          - pattern: ngx_sprintf($B, "$FMT", ...)
-          - pattern: ngx_snprintf($B, $N, "$FMT", ...)
-          - pattern: ngx_slprintf($B, $L, "$FMT", ...)
+          - pattern: ngx_sprintf($B, $FMT, ..., $S.data, ...)
+          - pattern: ngx_sprintf($B, $FMT, ..., $S->data, ...)
+          - pattern: ngx_snprintf($B, $N, $FMT, ..., $S.data, ...)
+          - pattern: ngx_snprintf($B, $N, $FMT, ..., $S->data, ...)
+          - pattern: ngx_slprintf($B, $L, $FMT, ..., $S.data, ...)
+          - pattern: ngx_slprintf($B, $L, $FMT, ..., $S->data, ...)
       - metavariable-regex:
           metavariable: $FMT
-          regex: (?<!%)%s
+          regex: ^".*(?<!%)%s
 
   - id: ngx-alloc-size-multiplication
     languages: [c]
@@ -90,6 +125,12 @@ rules:
           metavariable: $B
           patterns:
             - pattern-not: sizeof(...)
+      # Constant * constant (NGX_FOO * 2, 256 * NGX_UTF_LEN) cannot
+      # overflow at run time.
+      - pattern-not-regex: '\(\s*[^,()]+,\s*[A-Z0-9_]+\s*\*\s*[A-Z0-9_]+\s*\)'
+      # zlib alloc callbacks: zlib bounds items * size itself.
+      - pattern-not-inside: |
+          $RET $FN(void *$O, u_int $ITEMS, u_int $SIZE) { ... }
 
   - id: libc-unsafe-string
     languages: [c]
@@ -113,3 +154,7 @@ rules:
           - pattern: ngx_cpymem($D, $X.data, $S.len)
       - metavariable-comparison:
           comparison: str($X) != str($S)
+      # The destination was just allocated with the same length.
+      - pattern-not-inside: |
+          $S.data = $ALLOC($P, $S.len);
+          ...
