@@ -1335,7 +1335,7 @@ ngx_http_file_cache_set_header(ngx_http_request_t *r, u_char *buf)
     h->header_start = (u_short) c->header_start;
     h->body_start = (u_short) c->body_start;
 
-    if (c->etag.len <= NGX_HTTP_CACHE_ETAG_LEN) {
+    if (c->etag.len && c->etag.len <= NGX_HTTP_CACHE_ETAG_LEN) {
         h->etag_len = (u_char) c->etag.len;
         ngx_memcpy(h->etag, c->etag.data, c->etag.len);
     }
@@ -1599,7 +1599,7 @@ ngx_http_file_cache_update_header(ngx_http_request_t *r)
     h.header_start = (u_short) c->header_start;
     h.body_start = (u_short) c->body_start;
 
-    if (c->etag.len <= NGX_HTTP_CACHE_ETAG_LEN) {
+    if (c->etag.len && c->etag.len <= NGX_HTTP_CACHE_ETAG_LEN) {
         h.etag_len = (u_char) c->etag.len;
         ngx_memcpy(h.etag, c->etag.data, c->etag.len);
     }
