@@ -42,6 +42,7 @@ under `result/<tool>` and print `summary.txt`. Findings never fail a build.
 | `parse_url`      | `ngx_parse_url`, `ngx_parse_addr_port`, `ngx_ptocidr`         |
 | `proxy_protocol` | PROXY v1/v2 and TLV lookups                                   |
 | `core_string`    | number/time parsers, base64, URI/HTML/JSON escaping, UTF-8    |
+| `http3_parse`    | HTTP/3 frames and QPACK: headers, body, control/encoder/decoder streams, dynamic table |
 
 Each harness links every object of a real build (only `main` is renamed),
 so it runs production code. Besides ASan/UBSan/LSan, harnesses assert
