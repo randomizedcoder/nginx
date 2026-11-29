@@ -45,11 +45,21 @@ ngx_daemon(ngx_log_t *log)
 
     if (dup2(fd, STDIN_FILENO) == -1) {
         ngx_log_error(NGX_LOG_EMERG, log, ngx_errno, "dup2(STDIN) failed");
+
+        if (fd > STDERR_FILENO) {
+            (void) close(fd);
+        }
+
         return NGX_ERROR;
     }
 
     if (dup2(fd, STDOUT_FILENO) == -1) {
         ngx_log_error(NGX_LOG_EMERG, log, ngx_errno, "dup2(STDOUT) failed");
+
+        if (fd > STDERR_FILENO) {
+            (void) close(fd);
+        }
+
         return NGX_ERROR;
     }
 
