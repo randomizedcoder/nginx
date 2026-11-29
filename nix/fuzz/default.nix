@@ -26,6 +26,7 @@ let
     "parse_url"
     "proxy_protocol"
     "core_string"
+    "http3_parse"
   ];
 
   seeds = import ./seeds.nix;

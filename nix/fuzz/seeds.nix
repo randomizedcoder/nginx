@@ -64,4 +64,28 @@
     ''\x03\xd0\xbf\xe2\x82\xac\xf0\x9f\x98\x80\xc0\xaf\xed\xa0\x80''
     ''\x029223372036854775807''
   ];
+
+  # Byte 0: mode (bits 0-1) and read size (bits 2-7); see the harness.
+  http3_parse = [
+    # HEADERS: static refs, literal with static name, Huffman value,
+    # literal name
+    ''\x00\x01\x27\x00\x00\xd1\xd7\xc1\x51\x0b/index.html\x50\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff\x23x-a\x03abc''
+    # the same, one byte per read
+    ''\x04\x01\x27\x00\x00\xd1\xd7\xc1\x51\x0b/index.html\x50\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff\x23x-a\x03abc''
+    # body: DATA, reserved frame, empty DATA, trailers; 2 bytes per read
+    ''\x09\x00\x05hello\x21\x02ab\x00\x00\x01\x03\x00\x00\xd1''
+    ''\x01\x00\x05hello\x00\x00''
+    # control stream: SETTINGS (table capacity, blocked streams, reserved),
+    # GOAWAY, MAX_PUSH_ID
+    ''\x02\x00\x04\x07\x01\x40\x64\x07\x10\x21\x00\x07\x01\x00\x0d\x01\x00''
+    # decoder stream: section ack, insert count increment, stream cancel
+    ''\x02\x03\x80\x01\x40''
+    # encoder stream: set capacity 4096, insert with static name ref,
+    # insert with literal name, duplicate
+    ''\x02\x02\x3f\xe1\x1f\xc1\x04/foo\x43x-a\x03abc\x00''
+    # encoder stream, then HEADERS with dynamic table refs
+    ''\x03\x13\x02\x3f\xe1\x1f\xc1\x04/foo\x43x-a\x03abc\x00\x01\x07\x04\x00\x80\x81\x82\xd1\xd7''
+    # HEADERS needs insert count 1 but the table is empty: blocked
+    ''\x03\x04\x02\x3f\xe1\x1f\x01\x03\x02\x00\x80''
+  ];
 }
