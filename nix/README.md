@@ -32,6 +32,22 @@ have a ranked breakdown (`by-check.txt`, `by-flag.txt`, `by-rule.txt`) and
 the compile-DB tools a deduplicated `unique.txt`. Composites link each tool
 under `result/<tool>` and print `summary.txt`. Findings never fail a build.
 
+## Baseline
+
+`analysis/baseline/<tool>.txt` lists the known findings, one key per line:
+the finding without line/column numbers or store paths
+(`analysis/drivers/baseline.py`). Each composite compares every report with
+its baseline and writes what is new to `result/new/<tool>.txt`; the "new"
+column in `summary.txt` is the count. Keys are compared as a multiset, so
+a second copy of a known warning in the same file is new.
+
+After fixing findings, or to accept new ones, refresh and review the diff:
+
+```
+nix run .#analysis-update-baseline            # deep tier
+nix run .#analysis-update-baseline -- standard
+```
+
 ## Fuzz harnesses
 
 | harness          | code under test                                               |

@@ -33,6 +33,11 @@ in
     program = "${fuzz.fuzz}/bin/run-fuzzers";
   };
 
+  apps.analysis-update-baseline = {
+    type = "app";
+    program = lib.getExe analysis.updateBaseline;
+  };
+
   # Cheap enough for `nix flake check`; the heavy tiers stay opt-in.
   checks = {
     nginx = nginx.full;

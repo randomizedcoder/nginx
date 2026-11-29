@@ -1,0 +1,2 @@
+# Known sanitizers findings. Refresh: nix run .#analysis-update-baseline
+src/http/ngx_http_script.c: runtime error: applying non-zero offset 88 to null pointer

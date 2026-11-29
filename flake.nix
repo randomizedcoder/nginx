@@ -17,6 +17,10 @@
 #                                   gcc-warnings sanitizers
 #   nix build .#analysis-compile-db compile_commands.json + configured tree
 #
+# Known findings (nix/analysis/baseline/): composites list findings that are
+# not in the baseline under ./result/new/<tool>.txt, and the "new" column.
+#   nix run   .#analysis-update-baseline [-- quick|standard|deep]
+#
 # Fuzzing (libFuzzer + ASan + UBSan, harnesses in nix/fuzz/harness/):
 #   nix build .#fuzz                build harnesses, seed corpora, dictionary
 #   nix build .#fuzz-run            bounded run (30s each), crashes + repros

@@ -40,8 +40,36 @@ let
       inherit (fuzz) fuzz-run;
     };
   };
+
+  # Rewrites baseline/<tool>.txt from a fresh run of one tier (default:
+  # deep). Run from the repo root; review and commit the diff.
+  updateBaseline = pkgs.writeShellApplication {
+    name = "analysis-update-baseline";
+    runtimeInputs = [ pkgs.python3 ];
+    text = ''
+      tier="''${1:-deep}"
+      if [ ! -f flake.nix ] || [ ! -d nix/analysis ]; then
+        echo "run this from the nginx repo root" >&2
+        exit 1
+      fi
+
+      out=$(nix build ".#analysis-$tier" --no-link --print-out-paths)
+
+      for d in "$out"/*/; do
+        t=$(basename "$d")
+        [ "$t" = new ] && continue
+        {
+          echo "# Known $t findings. Refresh: nix run .#analysis-update-baseline"
+          python3 ${./drivers/baseline.py} keys "$t" "$d"
+        } > "nix/analysis/baseline/$t.txt"
+        echo "$t: $(($(wc -l < "nix/analysis/baseline/$t.txt") - 1)) known findings"
+      done
+    '';
+  };
 in
 {
+  inherit updateBaseline;
+
   targets =
     lib.mapAttrs' (name: value: lib.nameValuePair "analysis-${name}" value) (tools // composites)
     // {
