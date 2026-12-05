@@ -23,6 +23,10 @@ static ngx_int_t ngx_http_upstream_cache_check_range(ngx_http_request_t *r,
     ngx_http_upstream_t *u);
 static ngx_int_t ngx_http_upstream_cache_status(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
+static ngx_int_t ngx_http_upstream_cache_ttl(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data);
+static ngx_int_t ngx_http_upstream_cache_fine_status(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data);
 static ngx_int_t ngx_http_upstream_cache_last_modified(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
 static ngx_int_t ngx_http_upstream_cache_etag(ngx_http_request_t *r,
@@ -453,6 +457,18 @@ static ngx_http_variable_t  ngx_http_upstream_vars[] = {
 
     { ngx_string("upstream_cache_status"), NULL,
       ngx_http_upstream_cache_status, 0,
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_cache_ttl"), NULL,
+      ngx_http_upstream_cache_ttl, 1000,
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_cache_ttl_ms"), NULL,
+      ngx_http_upstream_cache_ttl, 1,
+      NGX_HTTP_VAR_NOCACHEABLE, 0 },
+
+    { ngx_string("upstream_cache_fine_status"), NULL,
+      ngx_http_upstream_cache_fine_status, 0,
       NGX_HTTP_VAR_NOCACHEABLE, 0 },
 
     { ngx_string("upstream_cache_last_modified"), NULL,
@@ -943,6 +959,9 @@ ngx_http_upstream_cache(ngx_http_request_t *r, ngx_http_upstream_t *u)
         c->lock = u->conf->cache_lock;
         c->lock_timeout = u->conf->cache_lock_timeout;
         c->lock_age = u->conf->cache_lock_age;
+        c->lock_wait = u->conf->cache_fine_time
+                       ? NGX_HTTP_CACHE_FINE_LOCK_WAIT
+                       : NGX_HTTP_CACHE_LOCK_WAIT;
 
         u->cache_status = NGX_HTTP_CACHE_MISS;
     }
@@ -2884,6 +2903,21 @@ ngx_http_upstream_test_next(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
         now = ngx_time();
 
+        if (r->cache->fine_deadline) {
+            u->fine_validation = ngx_palloc(r->pool, sizeof(u->headers_in));
+            if (u->fine_validation == NULL) {
+                ngx_http_upstream_finalize_request(r, u,
+                                             NGX_HTTP_INTERNAL_SERVER_ERROR);
+                return NGX_OK;
+            }
+            *u->fine_validation = u->headers_in;
+
+            /*
+             * The stored entry is updated or retired once the 304 has
+             * been merged, in ngx_http_upstream_process_headers().
+             */
+        }
+
         valid = r->cache->valid_sec;
         updating = r->cache->updating_sec;
         error = r->cache->error_sec;
@@ -2904,6 +2938,11 @@ ngx_http_upstream_test_next(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
         if (rc == NGX_HTTP_UPSTREAM_INVALID_HEADER) {
             rc = NGX_HTTP_INTERNAL_SERVER_ERROR;
+        }
+
+        if (u->fine_validation) {
+            ngx_http_upstream_finalize_request(r, u, rc);
+            return NGX_OK;
         }
 
         if (valid == 0) {
@@ -3098,6 +3137,25 @@ ngx_http_upstream_process_headers(ngx_http_request_t *r, ngx_http_upstream_t *u)
     ngx_http_upstream_main_conf_t  *umcf;
 
     umcf = ngx_http_get_module_main_conf(r, ngx_http_upstream_module);
+
+#if (NGX_HTTP_CACHE)
+    if (u->conf->cache_fine_time) {
+        ngx_int_t  rc;
+
+        rc = ngx_http_cache_fine_headers(r);
+
+        /*
+         * A 304 has been merged and the new times are known.  Update the
+         * stored entry in place where its header block keeps its length,
+         * or retire it.
+         */
+        ngx_http_cache_fine_update(r, rc);
+
+        if (rc != NGX_OK) {
+            return NGX_ERROR;
+        }
+    }
+#endif
 
     if (u->headers_in.no_cache || u->headers_in.expired) {
         u->cacheable = 0;
@@ -5137,6 +5195,7 @@ ngx_http_upstream_process_cache_control(ngx_http_request_t *r,
         || ngx_strlcasestrn(start, last, (u_char *) "no-store", 8 - 1) != NULL
         || ngx_strlcasestrn(start, last, (u_char *) "private", 7 - 1) != NULL)
     {
+        u->headers_in.cache_restricted = 1;
         u->headers_in.no_cache = 1;
         return NGX_OK;
     }
@@ -6342,6 +6401,82 @@ ngx_http_upstream_cache_status(ngx_http_request_t *r,
     v->not_found = 0;
     v->len = ngx_http_cache_status[n].len;
     v->data = ngx_http_cache_status[n].data;
+
+    return NGX_OK;
+}
+
+
+/* Remaining freshness of a response with fine age, for Cache-Status. */
+static ngx_int_t
+ngx_http_upstream_cache_ttl(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data)
+{
+    u_char   *p;
+    int64_t   ttl, unit;
+
+    if (r->upstream == NULL || r->cache == NULL
+        || r->cache->fine_deadline == 0)
+    {
+        v->not_found = 1;
+        return NGX_OK;
+    }
+
+    p = ngx_pnalloc(r->pool, NGX_INT64_LEN);
+    if (p == NULL) {
+        return NGX_ERROR;
+    }
+
+    /* Round towards negative infinity, so a stale ttl is never zero. */
+    unit = (int64_t) data;
+    ttl = r->cache->fine_deadline - ngx_http_cache_now_ms();
+    ttl = ttl >= 0 ? ttl / unit : -((-ttl + unit - 1) / unit);
+
+    v->len = ngx_sprintf(p, "%L", ttl) - p;
+    v->valid = 1;
+    v->no_cacheable = 0;
+    v->not_found = 0;
+    v->data = p;
+
+    return NGX_OK;
+}
+
+
+/*
+ * Whether fine age was used for the response, or why not.  A lookup that
+ * refused a stored entry on clock grounds reports that, whatever the
+ * response fetched in its place.
+ */
+static ngx_int_t
+ngx_http_upstream_cache_fine_status(ngx_http_request_t *r,
+    ngx_http_variable_value_t *v, uintptr_t data)
+{
+    ngx_uint_t        n;
+    static ngx_str_t  names[] = {
+        ngx_null_string,
+        ngx_string("used"),
+        ngx_string("coarse"),
+        ngx_string("fallback:policy"),
+        ngx_string("fallback:companion"),
+        ngx_string("fallback:age"),
+        ngx_string("fallback:range"),
+        ngx_string("clock")
+    };
+
+    if (r->upstream == NULL || r->cache == NULL
+        || r->cache->fine_status == 0)
+    {
+        v->not_found = 1;
+        return NGX_OK;
+    }
+
+    n = r->cache->fine_clock ? NGX_HTTP_CACHE_FINE_CLOCK
+                             : r->cache->fine_status;
+
+    v->len = names[n].len;
+    v->valid = 1;
+    v->no_cacheable = 0;
+    v->not_found = 0;
+    v->data = names[n].data;
 
     return NGX_OK;
 }

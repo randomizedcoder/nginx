@@ -225,6 +225,10 @@ typedef struct {
     ngx_msec_t                       cache_lock_timeout;
     ngx_msec_t                       cache_lock_age;
 
+    ngx_uint_t                       cache_fine_time;
+    ngx_flag_t                       cache_fine_request;
+    ngx_flag_t                       cache_fine_age_header;
+    ngx_http_complex_value_t        *cache_fine_age_header_value;
     ngx_flag_t                       cache_revalidate;
     ngx_flag_t                       cache_convert_head;
     ngx_flag_t                       cache_background_update;
@@ -315,6 +319,7 @@ typedef struct {
     unsigned                         connection_close:1;
     unsigned                         chunked:1;
     unsigned                         no_cache:1;
+    unsigned                         cache_restricted:1;
     unsigned                         expired:1;
 } ngx_http_upstream_headers_in_t;
 
@@ -356,6 +361,7 @@ struct ngx_http_upstream_s {
     ngx_http_upstream_srv_conf_t    *upstream;
 #if (NGX_HTTP_CACHE)
     ngx_array_t                     *caches;
+    ngx_http_upstream_headers_in_t  *fine_validation;
 #endif
 
     ngx_http_upstream_headers_in_t   headers_in;
