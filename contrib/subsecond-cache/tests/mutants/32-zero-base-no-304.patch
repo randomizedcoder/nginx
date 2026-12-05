@@ -1,0 +1,12 @@
+Problem 22: an entry stored with a base of max-age=0 cannot answer a conditional request with 304.
+--- a/src/http/ngx_http_upstream.c
++++ b/src/http/ngx_http_upstream.c
+@@ -3288,7 +3288,7 @@
+      * answer a conditional request like any other.
+      */
+     if (r->cached && r->cache && r->cache->fine_deadline) {
+-        r->disable_not_modified = 0;
++        r->disable_not_modified = !u->cacheable;
+     }
+ #endif
+ 

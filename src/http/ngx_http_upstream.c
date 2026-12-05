@@ -3281,6 +3281,17 @@ ngx_http_upstream_process_headers(ngx_http_request_t *r, ngx_http_upstream_t *u)
 
     r->disable_not_modified = !u->cacheable;
 
+#if (NGX_HTTP_CACHE)
+    /*
+     * A base of max-age=0 marks the response as not to be stored, yet the
+     * entry it is served from is kept by its millisecond lifetime, and can
+     * answer a conditional request like any other.
+     */
+    if (r->cached && r->cache && r->cache->fine_deadline) {
+        r->disable_not_modified = 0;
+    }
+#endif
+
     if (u->conf->force_ranges) {
         r->allow_ranges = 1;
         r->single_range = 1;
@@ -6459,7 +6470,8 @@ ngx_http_upstream_cache_fine_status(ngx_http_request_t *r,
         ngx_string("fallback:companion"),
         ngx_string("fallback:age"),
         ngx_string("fallback:range"),
-        ngx_string("clock")
+        ngx_string("clock"),
+        ngx_string("kept")
     };
 
     if (r->upstream == NULL || r->cache == NULL

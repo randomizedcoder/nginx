@@ -1,0 +1,12 @@
+Problem 20: a varied lifetime can be above the largest value the directive can carry.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -860,7 +860,7 @@
+ 
+     v = v - lower + (int64_t) (((uint64_t) draw * width) >> 32);
+ 
+-    return v > 999999999999999 ? 999999999999999 : v;
++    return v;
+ }
+ 
+ 

@@ -1,0 +1,12 @@
+Problem 20: a lifetime is lowered by a share of the whole, so one sent late in its life arrives already stale.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -840,7 +840,7 @@
+         age = 0;
+     }
+ 
+-    lower = (v - age) * (int64_t) percent / 100;
++    lower = v * (int64_t) percent / 100;
+     raise = both ? v * (int64_t) percent / 100 : 0;
+ 
+     /* Each has to fit 31 bits for the product below to fit 64. */

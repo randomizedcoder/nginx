@@ -1,0 +1,12 @@
+Problem 20: the line received is written to, and it may be the copy that goes back to the cache file.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -956,6 +956,8 @@
+ 
+     last = ngx_cpymem(last, copied, end - copied);
+ 
++    ngx_memcpy(value->data, out, ngx_min(value->len, (size_t) (last - out)));
++
+     value->data = out;
+     value->len = last - out;
+ 

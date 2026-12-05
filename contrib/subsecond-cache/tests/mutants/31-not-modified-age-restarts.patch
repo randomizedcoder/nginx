@@ -1,0 +1,14 @@
+Problem 21: a 304 from a cache without a usable age drops the fine age of the entry.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -713,8 +713,8 @@
+              * lifetime more.  The age it already has is an upper bound
+              * that needs no trust in the sender, so the entry keeps it.
+              */
+-            kept = 1;
+-            ngx_http_cache_fine_refuse(r, NGX_HTTP_CACHE_FINE_KEPT);
++            ngx_http_cache_fine_refuse(r, NGX_HTTP_CACHE_FINE_AGE);
++            return NGX_OK;
+         }
+ 
+         lifetime = v[base + 1] >= 0 ? v[base + 1] : v[base] * 1000;

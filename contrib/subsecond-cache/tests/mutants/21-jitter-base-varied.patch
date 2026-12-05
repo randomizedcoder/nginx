@@ -1,0 +1,12 @@
+Problem 20: the base directive is varied in place of its companion.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -884,7 +884,7 @@
+ 
+     /* The two lifetimes first. */
+     static ngx_uint_t  companions[] = {
+-        MAX_AGE_MS, SHARED_MS, UPDATE_MS, ERROR_MS
++        MAX_AGE, SHARED_MS, UPDATE_MS, ERROR_MS
+     };
+ 
+     p = value->data;

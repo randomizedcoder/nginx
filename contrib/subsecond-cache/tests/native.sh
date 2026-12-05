@@ -17,6 +17,7 @@ fine-tests:
 	$(CC) $(CFLAGS) $(ALL_INCS) $(FINE) -c src/http/ngx_http_cache_fine.c -o $(TMP)/fine.o
 	$(CC) $(CFLAGS) $(ALL_INCS) $(FINE) $(TESTS)/clock.c $(TMP)/nginx.o $(OBJECTS) $(DEAD_STRIP) $(TEST_LIBS) -o $(TMP)/clock
 	$(CC) $(CFLAGS) $(ALL_INCS) $(FINE) $(TESTS)/headers.c $(TMP)/nginx.o $(OBJECTS) $(DEAD_STRIP) $(TEST_LIBS) -o $(TMP)/headers
+	$(CC) $(CFLAGS) $(ALL_INCS) $(FINE) $(TESTS)/jitter.c $(TMP)/nginx.o $(OBJECTS) $(DEAD_STRIP) $(TEST_LIBS) -o $(TMP)/jitter
 MAKE
 case $(uname) in Darwin) strip=-Wl,-dead_strip ;; *) strip=-Wl,--gc-sections ;; esac
 libs=${TEST_LIBS:-$(grep -m1 -- '-lz' objs/Makefile | tr -d '\\\t')}
@@ -27,10 +28,12 @@ make -f "$dir/tests.mk" fine-tests TMP="$dir" TESTS="$tests" DEAD_STRIP="$strip"
 status=0
 "$dir/deadlines" || status=1
 "$dir/clock" || status=1
+"$dir/jitter" || status=1
 FINE_HEADERS_BINARY="$dir/headers" prove -v "$tests/headers.t" || status=1
 FINE_NGINX_BINARY=objs/nginx prove -v "$tests/monotonic.t" || status=1
 FINE_NGINX_BINARY=objs/nginx prove -v "$tests/zones.t" || status=1
 FINE_NGINX_BINARY=objs/nginx prove -v "$tests/agevalue.t" || status=1
+FINE_NGINX_BINARY=objs/nginx prove -v "$tests/jitterconf.t" || status=1
 FINE_NGINX_BINARY=objs/nginx FINE_HEADERS_BINARY="$dir/headers" \
     prove -v "$tests/symbols.t" || status=1
 exit $status

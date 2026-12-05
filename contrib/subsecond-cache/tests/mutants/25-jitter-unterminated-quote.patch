@@ -1,0 +1,12 @@
+Problem 20: a line with an unterminated quoted string is varied up to the quote.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -901,7 +901,7 @@
+         }
+ 
+         if (rc == NGX_DECLINED) {
+-            return NGX_DECLINED;
++            break;
+         }
+ 
+         if (arg.len == 0 || arg.len > 15) {

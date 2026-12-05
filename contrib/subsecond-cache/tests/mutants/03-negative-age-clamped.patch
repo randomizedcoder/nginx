@@ -1,7 +1,7 @@
 Pitfall 3: clamp a negative age to zero, at output and at lookup.
 --- a/src/http/ngx_http_cache_fine.c
 +++ b/src/http/ngx_http_cache_fine.c
-@@ -739,13 +739,7 @@
+@@ -769,13 +769,7 @@
          ordinary->hash = 0;
      }
  
@@ -14,8 +14,8 @@ Pitfall 3: clamp a negative age to zero, at output and at lookup.
 -    }
 +    age = ngx_max(0, now - c->fine_birth);
  
-     c->fine_status = NGX_HTTP_CACHE_FINE_USED;
- 
+     c->fine_status = kept ? NGX_HTTP_CACHE_FINE_KEPT
+                           : NGX_HTTP_CACHE_FINE_USED;
 --- a/src/http/ngx_http_file_cache.c
 +++ b/src/http/ngx_http_file_cache.c
 @@ -770,8 +770,7 @@
