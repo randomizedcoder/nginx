@@ -56,6 +56,10 @@ typedef struct {
     ngx_array_t               *trailers;
     ngx_uint_t                 headers_inherit;
     ngx_uint_t                 trailers_inherit;
+#if (NGX_HTTP_CACHE)
+    ngx_uint_t                 jitter;       /* percent, 0 is off */
+    ngx_uint_t                 jitter_both;
+#endif
 } ngx_http_headers_conf_t;
 
 
@@ -76,6 +80,13 @@ static void *ngx_http_headers_create_conf(ngx_conf_t *cf);
 static char *ngx_http_headers_merge_conf(ngx_conf_t *cf,
     void *parent, void *child);
 static ngx_int_t ngx_http_headers_filter_init(ngx_conf_t *cf);
+#if (NGX_HTTP_CACHE)
+static ngx_int_t ngx_http_headers_jitter_filter(ngx_http_request_t *r,
+    ngx_http_headers_conf_t *conf);
+static ngx_int_t ngx_http_headers_init_process(ngx_cycle_t *cycle);
+static char *ngx_http_headers_jitter(ngx_conf_t *cf, ngx_command_t *cmd,
+    void *conf);
+#endif
 static char *ngx_http_headers_expires(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf);
 static char *ngx_http_headers_add(ngx_conf_t *cf, ngx_command_t *cmd,
@@ -154,6 +165,17 @@ static ngx_command_t  ngx_http_headers_filter_commands[] = {
       offsetof(ngx_http_headers_conf_t, trailers_inherit),
       &ngx_http_headers_inherit },
 
+#if (NGX_HTTP_CACHE)
+
+    { ngx_string("cache_fine_jitter"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_TAKE12,
+      ngx_http_headers_jitter,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      0,
+      NULL },
+
+#endif
+
       ngx_null_command
 };
 
@@ -180,7 +202,11 @@ ngx_module_t  ngx_http_headers_filter_module = {
     NGX_HTTP_MODULE,                       /* module type */
     NULL,                                  /* init master */
     NULL,                                  /* init module */
+#if (NGX_HTTP_CACHE)
+    ngx_http_headers_init_process,         /* init process */
+#else
     NULL,                                  /* init process */
+#endif
     NULL,                                  /* init thread */
     NULL,                                  /* exit thread */
     NULL,                                  /* exit process */
@@ -191,6 +217,11 @@ ngx_module_t  ngx_http_headers_filter_module = {
 
 static ngx_http_output_header_filter_pt  ngx_http_next_header_filter;
 static ngx_http_output_body_filter_pt    ngx_http_next_body_filter;
+
+#if (NGX_HTTP_CACHE)
+/* A worker has one thread, so its generator needs no lock. */
+static uint64_t  ngx_http_headers_jitter_state;
+#endif
 
 
 static ngx_int_t
@@ -209,6 +240,9 @@ ngx_http_headers_filter(ngx_http_request_t *r)
 
     if (conf->expires == NGX_HTTP_EXPIRES_OFF
         && conf->headers == NULL
+#if (NGX_HTTP_CACHE)
+        && conf->jitter == 0
+#endif
         && conf->trailers == NULL)
     {
         return ngx_http_next_header_filter(r);
@@ -271,8 +305,132 @@ ngx_http_headers_filter(ngx_http_request_t *r)
         }
     }
 
+#if (NGX_HTTP_CACHE)
+    /* Last, so that lines from expires and add_header are varied too. */
+    if (conf->jitter && ngx_http_headers_jitter_filter(r, conf) != NGX_OK) {
+        return NGX_ERROR;
+    }
+#endif
+
     return ngx_http_next_header_filter(r);
 }
+
+
+#if (NGX_HTTP_CACHE)
+
+static ngx_int_t
+ngx_http_headers_jitter_filter(ngx_http_request_t *r,
+    ngx_http_headers_conf_t *conf)
+{
+    int64_t           age, seconds, v;
+    uint32_t          draw;
+    uint64_t          x;
+    ngx_uint_t        i;
+    ngx_list_part_t  *part;
+    ngx_table_elt_t  *h, *header;
+
+    h = r->headers_out.cache_control;
+
+    if (h == NULL) {
+        return NGX_OK;
+    }
+
+    /*
+     * The age the recipient will take off the lifetime is the one in this
+     * response: Age-Ms where it is sent, Age otherwise.
+     */
+
+    age = -1;
+    seconds = 0;
+
+    part = &r->headers_out.headers.part;
+    header = part->elts;
+
+    for (i = 0; /* void */ ; i++) {
+
+        if (i >= part->nelts) {
+            if (part->next == NULL) {
+                break;
+            }
+
+            part = part->next;
+            header = part->elts;
+            i = 0;
+        }
+
+        if (header[i].hash == 0 || header[i].value.len == 0
+            || header[i].value.len > 15)
+        {
+            continue;
+        }
+
+        if (header[i].key.len == 3
+            && ngx_strncasecmp(header[i].key.data, (u_char *) "Age", 3) == 0)
+        {
+            v = ngx_atoof(header[i].value.data, header[i].value.len);
+            if (v != NGX_ERROR) {
+                seconds = v * 1000;
+            }
+
+        } else if (header[i].key.len == 6
+                   && ngx_strncasecmp(header[i].key.data, (u_char *) "Age-Ms",
+                                      6)
+                      == 0)
+        {
+            v = ngx_atoof(header[i].value.data, header[i].value.len);
+            if (v != NGX_ERROR) {
+                age = v;
+            }
+        }
+    }
+
+    if (age < 0) {
+        age = seconds;
+    }
+
+    /* xorshift64: no lock and no system call, unlike ngx_random(). */
+    x = ngx_http_headers_jitter_state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    ngx_http_headers_jitter_state = x;
+
+    draw = (uint32_t) (x >> 32);
+
+    for ( /* void */ ; h; h = h->next) {
+
+        if (h->hash == 0) {
+            continue;
+        }
+
+        if (ngx_http_cache_fine_jitter_line(r->pool, &h->value, age,
+                                            conf->jitter, conf->jitter_both,
+                                            draw)
+            == NGX_ERROR)
+        {
+            return NGX_ERROR;
+        }
+    }
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_headers_init_process(ngx_cycle_t *cycle)
+{
+    uint64_t  seed;
+
+    seed = ((uint64_t) ngx_random() << 32) ^ (uint64_t) ngx_random()
+           ^ ((uint64_t) ngx_pid << 16) ^ (uint64_t) ngx_time();
+
+    /* Zero is the one state xorshift never leaves. */
+    ngx_http_headers_jitter_state = seed ? seed : 0x9e3779b97f4a7c15ull;
+
+    return NGX_OK;
+}
+
+#endif
 
 
 static ngx_int_t
@@ -690,6 +848,9 @@ ngx_http_headers_create_conf(ngx_conf_t *cf)
     conf->expires = NGX_HTTP_EXPIRES_UNSET;
     conf->headers_inherit = NGX_CONF_UNSET_UINT;
     conf->trailers_inherit = NGX_CONF_UNSET_UINT;
+#if (NGX_HTTP_CACHE)
+    conf->jitter = NGX_CONF_UNSET_UINT;
+#endif
 
     return conf;
 }
@@ -717,6 +878,17 @@ ngx_http_headers_merge_conf(ngx_conf_t *cf, void *parent, void *child)
                               NGX_HTTP_HEADERS_INHERIT_ON);
     ngx_conf_merge_uint_value(conf->trailers_inherit, prev->trailers_inherit,
                               NGX_HTTP_HEADERS_INHERIT_ON);
+
+#if (NGX_HTTP_CACHE)
+    if (conf->jitter == NGX_CONF_UNSET_UINT) {
+        conf->jitter = prev->jitter;
+        conf->jitter_both = prev->jitter_both;
+
+        if (conf->jitter == NGX_CONF_UNSET_UINT) {
+            conf->jitter = 0;
+        }
+    }
+#endif
 
     if (conf->headers_inherit != NGX_HTTP_HEADERS_INHERIT_OFF
         && prev->headers)
@@ -754,6 +926,74 @@ ngx_http_headers_merge_conf(ngx_conf_t *cf, void *parent, void *child)
 
     return NGX_CONF_OK;
 }
+
+
+#if (NGX_HTTP_CACHE)
+
+static char *
+ngx_http_headers_jitter(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+{
+    ngx_http_headers_conf_t *hcf = conf;
+
+    ngx_int_t   n;
+    ngx_str_t  *value;
+
+    if (hcf->jitter != NGX_CONF_UNSET_UINT) {
+        return "is duplicate";
+    }
+
+    value = cf->args->elts;
+
+    if (ngx_strcmp(value[1].data, "off") == 0) {
+
+        if (cf->args->nelts != 2) {
+            return "takes no direction with \"off\"";
+        }
+
+        hcf->jitter = 0;
+        hcf->jitter_both = 0;
+
+        return NGX_CONF_OK;
+    }
+
+    if (value[1].len < 2 || value[1].data[value[1].len - 1] != '%') {
+        goto invalid;
+    }
+
+    n = ngx_atoi(value[1].data, value[1].len - 1);
+
+    if (n < 1 || n > 50) {
+        goto invalid;
+    }
+
+    hcf->jitter = n;
+    hcf->jitter_both = 0;
+
+    if (cf->args->nelts == 3) {
+
+        if (ngx_strcmp(value[2].data, "both") == 0) {
+            hcf->jitter_both = 1;
+
+        } else if (ngx_strcmp(value[2].data, "down") != 0) {
+            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                               "invalid direction \"%V\", "
+                               "it must be \"down\" or \"both\"", &value[2]);
+            return NGX_CONF_ERROR;
+        }
+    }
+
+    return NGX_CONF_OK;
+
+invalid:
+
+    ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                       "invalid value \"%V\", it must be \"off\" "
+                       "or a percentage from 1%% to 50%%", &value[1]);
+
+    return NGX_CONF_ERROR;
+}
+
+#endif
 
 
 static ngx_int_t

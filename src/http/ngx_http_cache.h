@@ -32,6 +32,10 @@ void ngx_http_cache_fine_refuse(ngx_http_request_t *r, ngx_uint_t status);
 extern ngx_uint_t  ngx_http_cache_fine_fixed_clock;
 #endif
 int64_t ngx_http_cache_fine_offset(void);
+int64_t ngx_http_cache_fine_jitter(int64_t v, int64_t age,
+    ngx_uint_t percent, ngx_uint_t both, uint32_t draw);
+ngx_int_t ngx_http_cache_fine_jitter_line(ngx_pool_t *pool, ngx_str_t *value,
+    int64_t age, ngx_uint_t percent, ngx_uint_t both, uint32_t draw);
 
 /*
  * The wall clock less the monotonic clock is constant unless the wall clock
@@ -225,6 +229,7 @@ ngx_http_cache_fine_acceptable(int64_t age, int64_t remaining,
 #define NGX_HTTP_CACHE_FINE_AGE        5
 #define NGX_HTTP_CACHE_FINE_RANGE      6
 #define NGX_HTTP_CACHE_FINE_CLOCK      7
+#define NGX_HTTP_CACHE_FINE_KEPT       8
 
 
 typedef struct {
