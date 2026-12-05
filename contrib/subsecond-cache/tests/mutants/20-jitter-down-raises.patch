@@ -1,0 +1,12 @@
+Problem 20: lowering only, a lifetime sent can be above the one received.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -841,7 +841,7 @@
+     }
+ 
+     lower = (v - age) * (int64_t) percent / 100;
+-    raise = both ? v * (int64_t) percent / 100 : 0;
++    raise = (both || 1) ? v * (int64_t) percent / 100 : 0;
+ 
+     /* Each has to fit 31 bits for the product below to fit 64. */
+     if (lower > 0x7fffffff) {

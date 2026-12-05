@@ -1,0 +1,12 @@
+Problem 20: the age is taken off the stale windows as well as the lifetimes.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -926,7 +926,7 @@
+             continue;
+         }
+ 
+-        varied = ngx_http_cache_fine_jitter(v, i < 2 ? age : 0, percent, both,
++        varied = ngx_http_cache_fine_jitter(v, age, percent, both,
+                                             draw);
+         if (varied == v) {
+             continue;

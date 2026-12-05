@@ -1,0 +1,12 @@
+Problem 20: every response gets the same draw, so every recipient gets the same lifetime.
+--- a/src/http/modules/ngx_http_headers_filter_module.c
++++ b/src/http/modules/ngx_http_headers_filter_module.c
+@@ -395,7 +395,7 @@
+     x ^= x << 17;
+     ngx_http_headers_jitter_state = x;
+ 
+-    draw = (uint32_t) (x >> 32);
++    draw = 0;
+ 
+     for ( /* void */ ; h; h = h->next) {
+ 

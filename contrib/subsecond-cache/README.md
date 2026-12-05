@@ -14,6 +14,7 @@ Set `proxy_cache_fine_time origin;` at the cache connected directly to the origi
 | `proxy_cache_fine_time off \| origin \| trusted` | `off` | Whether this location keeps fine age, and whether its upstream is an origin or a cache trusted to send `Age-Ms` |
 | `proxy_cache_fine_age_header on \| off` | `off` | Send `Age-Ms` with responses that have fine age. Turn it on only where the recipient is a cache configured with `trusted` |
 | `proxy_cache_fine_request on \| off` | `off` | Apply request `max-age-ms` and `min-fresh-ms` |
+| `cache_fine_jitter off \| <1-50>% [down \| both]` | `off` | Send each response its millisecond lifetimes moved by a random amount within the percentage. See [Lifetime jitter](#lifetime-jitter) |
 
 - **`Age-Ms` is withheld by default.** A cache with fine age still sends `Age`, in whole seconds, from the same estimate. Fine timing reaches a recipient only where `proxy_cache_fine_age_header on;` is set. A shield sets it for its edge; an edge serving clients leaves it off.
 - **Fine time is off by default.** To use the legacy policy at a boundary that might replay stale fine age, configure `proxy_cache_fine_time off;` and `proxy_hide_header Age-Ms;`. A trusted receiver falls back on a missing, invalid or inconsistent age pair. Presence of a plausible pair cannot identify an old cache on the path.
@@ -32,6 +33,7 @@ Set `proxy_cache_fine_time origin;` at the cache connected directly to the origi
 | `fallback:age` | `Age` and `Age-Ms` were missing, invalid or inconsistent, or an origin sent either |
 | `fallback:range` | The age received was too large to give a deadline |
 | `clock` | A stored entry was refused after a restart, a clock step or a suspend, and fetched again |
+| `kept` | A 304 from a `trusted` upstream had no usable `Age` and `Age-Ms`. The entry keeps the age it had, so it is no fresher than before the validation |
 
 ### Other companions
 
@@ -56,6 +58,39 @@ map $upstream_cache_ttl_ms $fine_ttl {
 }
 add_header Cache-Status "edge$fine_ttl";
 ```
+
+### Lifetime jitter
+
+Caches that are sent the same lifetime at the same moment all ask again at the same moment. `cache_fine_jitter` gives each response a different one:
+
+```nginx
+location /live/ {
+    add_header Cache-Control "max-age=0, max-age-ms=500";
+    cache_fine_jitter 10%;          # sends 450 to 500
+}
+```
+
+- **What moves.** The arguments of `max-age-ms`, `s-maxage-ms`, `stale-while-revalidate-ms` and `stale-if-error-ms` in `Cache-Control`. One random number is used for a response, so its directives move together. The directives in whole seconds, `Age` and `Age-Ms` are never changed.
+- **Direction.** `down`, the default, only lowers: the configured or received value is the ceiling. `both` also raises, by up to the percentage of the value, so a lifetime sent can be longer than the origin's.
+- **A response sent with an age loses only a share of what is left.** With `Age-Ms: 1000` and `max-age-ms=2000`, `10%` sends 1900 to 2000, not 1800 to 2000, so the response never arrives already stale. The age is the one in the response: `Age-Ms`, or `Age` where that is all that is sent. A response served stale keeps its lifetime. Stale windows are not reduced by the age.
+- **Where.** `http`, `server` and `location`, for responses nginx generates (`add_header`, `expires`) and for those it forwards or serves from its cache, a 304 included. It does not need `proxy_cache_fine_time`.
+- **The cache is not affected.** What is stored is what was received, and the cache expires it at the lifetime received.
+- **Left alone.** An argument that is not 1 to 15 digits, a name inside a quoted string, and the whole line when a quoted string is not closed.
+- **Random numbers.** One xorshift64 generator per worker process, seeded at start. No lock, no system call. It is not for anything secret.
+- **Which setting where.** `down` on the server whose recipients see an age of zero, normally the origin. On a shield `down` costs requests and does not spread the edges: each expires before the shield's copy does, is given the same copy, and asks again with the others when it expires. `both` on a shield does spread them. Measured on 4 December 2026 with ten edges polled without pause and a 500 ms lifetime:
+
+| Jitter at | Setting | Edge requests/s | Most in any 10 ms |
+|---|---|---|---|
+| Origin | off | 20.0 | 10 |
+| Origin | `10%` | 21.0 | 4 |
+| Shield | off | 44.9 | 27 |
+| Shield | `10%` | 53.0 | 25 |
+| Shield | `10% both` | 29.1 | 6 |
+
+- **Builds.** The directive exists only in a build with the HTTP cache.
+- **A 304 is varied like a 200.** It carries `Age` and `Age-Ms`, so its lifetimes fall by a share of what is left. An entry whose base is `max-age=0` answers a conditional request with a 304 too (problem 22).
+
+The rows are in `tests/jitter.c` (arithmetic and line rewriting), `tests/jitterconf.t` (the directive) and `proxy_cache_fine_jitter.t`, tagged as problem 20.
 
 ### Build and test on Linux
 
@@ -127,7 +162,32 @@ It needs the `nginx-tests` checkout beside this tree, or `NGINX_TESTS_DIR`. It n
 
 Rows 10 to 19 are the later problems under "Known operational problems".
 
-On the unpatched source the same run passed 97 `deadlines` rows, 9 `clock` rows, 94 `headers.t` rows, 8 `monotonic.t` rows, 10 `zones.t` rows, 10 `agevalue.t` rows, 4 `symbols.t` rows and 434 integration tests.
+The mutants for `cache_fine_jitter` share the tag 20, which has 23 positive, 35 negative, 26 boundary and 41 corner rows in `jitter.c`, `jitterconf.t` and `proxy_cache_fine_jitter.t`. Result on 4 December 2026, in a run that also caught the nineteen above again:
+
+| Patch | Mistake put back | Rows that failed | Result |
+|---|---|---|---|
+| 20 | Lowering only, a lifetime sent can be above the one received | 27 (11 unit, 16 integration) | Caught |
+| 21 | The base directive is varied in place of its companion | 36 (16 unit, 20 integration) | Caught |
+| 22 | The generator is not advanced, so every response gets the same draw | 16 integration | Caught |
+| 23 | A raised lifetime can exceed the largest value the wire format allows | 2 unit | Caught |
+| 24 | The value is edited in place, not in a new buffer | 17 (14 unit, 3 integration) | Caught |
+| 25 | A line with an unterminated quote is rewritten | 1 unit | Caught |
+| 26 | The configured percentage is ignored | 3 integration | Caught |
+| 27 | A location with no `add_header` or `expires` skips the step | 1 integration | Caught |
+| 28 | The age sent is ignored: a lifetime is lowered by a share of the whole | 22 (16 unit, 6 integration) | Caught |
+| 29 | The age sent is also taken off the stale windows | 2 unit | Caught |
+| 30 | `Age-Ms` is ignored and `Age` in seconds used | 5 integration | Caught |
+
+That run passed 76 `jitter` rows, 20 `jitterconf.t` rows and the 32 tests of `proxy_cache_fine_jitter.t` on the unpatched source.
+
+The mutants for the age on a 304 have the tags 21 (2 positive, 3 negative, 2 boundary, 2 corner rows) and 22 (one row of each kind), all in `proxy_cache_fine_validate.t`. Result on 4 December 2026, in a run that also caught the thirty above again:
+
+| Patch | Mistake put back | Rows that failed | Result |
+|---|---|---|---|
+| 31 | A 304 from a cache without a usable age drops the stored age | 16 integration | Caught |
+| 32 | An entry stored with a base of `max-age=0` cannot answer 304 | 5 integration | Caught |
+
+On the unpatched source that run passed 97 `deadlines` rows, 9 `clock` rows, 76 `jitter` rows, 94 `headers.t` rows, 8 `monotonic.t` rows, 10 `zones.t` rows, 10 `agevalue.t` rows, 20 `jitterconf.t` rows, 4 `symbols.t` rows and 517 integration tests.
 
 Limits of this evidence:
 
@@ -260,6 +320,8 @@ Found in review after the nine fixes above. Each correction has table rows and a
 | 17 | Turning `proxy_cache_fine_time` off made every v6 entry unreadable | A location without fine time reads a v6 entry in whole seconds and never past its millisecond deadline. A 304 there rewrites it as v5 | The entry can expire up to a second early there. An nginx without this patch still rejects v6 files |
 | 18 | `proxy_cache_fine_age_header on` sent `Age-Ms` to every client of the location | The directive also takes a variable, evaluated for each request. An empty value, `0` and `off` withhold the field, so a `geo` or `map` can name the downstream caches | The choice of recipients is the operator's. `on` still means everyone |
 | 19 | A waiting request found out that the fetch had ended only by its timer | A fetch that ends wakes the requests waiting for it in the same worker process, and they look at the cache again together | Requests in other worker processes still use the timer of problem 10 |
+| 21 | A 304 from an upstream cache without `Age` and `Age-Ms` dropped the fine age: one response went out with no `Age`, and the next request fetched in full | In `trusted` mode such a 304 keeps the age the entry had. The response carries it, and `$upstream_cache_fine_status` is `kept` | The entry stays stale, so each request validates until the upstream sends an age or a new response. A cache that answers 304 from a stored response has to send its age; nginx does, unmodified Traffic Server does not |
+| 22 | An entry whose base is `max-age=0` answered a conditional request with the whole response | A response served from an entry with a millisecond deadline can answer 304 | None known |
 
 Still as before, by design or because the limit is in nginx:
 
