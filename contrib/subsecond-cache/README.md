@@ -228,7 +228,7 @@ The top-level comparison.csv gives the median of the per-run metrics for each sc
 
 ### Implementation status for reviewers
 
-The detailed [prototype conformance and evidence table](https://github.com/randomizedcoder/draft-seddon-httpbis-subsecond-freshness/blob/main/explainer.md#prototype-conformance)
+The detailed [prototype conformance and evidence table](https://github.com/randomizedcoder/draft-seddon-httpbis-subsecond-freshness/blob/main/docs/prototype.md#prototype-conformance)
 is maintained with the proposal. It separates the draft's requirements from
 implemented behavior and reported checks, including the elapsed-time,
 Age-Ms parameter, targeted-field and Expires-only gaps. Prototype source
@@ -279,10 +279,16 @@ so its results do not establish the cost of repeated conditional validation.
 
 The HLS benchmark ran on 25 November on one busy Linux machine, with a local
 harness change to record failed reloads and resume completed runs. The
-[measurements](https://github.com/randomizedcoder/draft-seddon-httpbis-subsecond-freshness/blob/main/measurements.md#test-8-simulated-hls-players)
+[measurements](https://github.com/randomizedcoder/draft-seddon-httpbis-subsecond-freshness/blob/main/docs/measurements.md#test-8-simulated-hls-players)
 record repetitions, results, local raw-artifact locations and missing build
 provenance. They are observations of this prototype, not a real-player or
 independent-cache result. It was rerun on 27 November with the later fixes.
 Seven of the eight unpaced rows were close to the first run. `max-age=0`
 under load no longer stalled, and the origin then served about 3400
 playlist requests per segment.
+
+### Licence
+
+The files in this directory and the prototype's changes under `src/` are
+Copyright (C) Dave Seddon, under the same BSD-2-Clause licence as nginx: see
+`LICENSE` at the top of the repository.
