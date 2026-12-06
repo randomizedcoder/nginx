@@ -1,4 +1,7 @@
 #!/bin/sh
+
+# Copyright (C) Dave Seddon
+
 # Show that the tests catch each mistake listed in the draft's
 # "Implementation Pitfalls": pitfalls 1 to 9, problems 10 to 19 found in
 # later review, and problem 20, synchronised refreshes.

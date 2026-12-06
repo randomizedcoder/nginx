@@ -1,3 +1,9 @@
+
+/*
+ * Copyright (C) Dave Seddon
+ */
+
+
 /*
  * Problem 20: caches given the same millisecond lifetime at the same moment
  * all revalidate together.  cache_fine_jitter sends each response a

@@ -1,3 +1,5 @@
+# Copyright (C) Dave Seddon
+
 {
   description = "nginx millisecond cache reference experiment";
   inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";

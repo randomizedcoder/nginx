@@ -1,3 +1,9 @@
+
+/*
+ * Copyright (C) Dave Seddon
+ */
+
+
 /*
  * Pitfall 1: a fine decision reads the clock.  It does not reuse the value
  * that nginx stores once per event loop pass or timer_resolution interval.

@@ -1,3 +1,9 @@
+
+/*
+ * Copyright (C) Dave Seddon
+ */
+
+
 /* Drive the production header handler with nginx pools, lists and test time. */
 #include <ngx_config.h>
 #include <ngx_core.h>

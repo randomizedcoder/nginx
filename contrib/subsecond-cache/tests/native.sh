@@ -1,4 +1,7 @@
 #!/bin/sh
+
+# Copyright (C) Dave Seddon
+
 # Run from a configured, built nginx source tree.
 set -eu
 dir=$(mktemp -d)

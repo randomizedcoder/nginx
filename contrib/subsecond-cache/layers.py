@@ -1,3 +1,5 @@
+# Copyright (C) Dave Seddon
+
 """Compare how quickly an origin update crosses a chain of loopback caches.
 
 One origin serves its own clock on two paths that differ only in
