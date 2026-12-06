@@ -1,5 +1,10 @@
 
 /*
+ * Copyright (C) Dave Seddon
+ */
+
+
+/*
  * Millisecond companions for HTTP cache response directives.
  */
 
