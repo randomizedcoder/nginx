@@ -1,0 +1,12 @@
+Problem 20: the configured percentage is not the one applied.
+--- a/src/http/modules/ngx_http_headers_filter_module.c
++++ b/src/http/modules/ngx_http_headers_filter_module.c
+@@ -404,7 +404,7 @@
+         }
+ 
+         if (ngx_http_cache_fine_jitter_line(r->pool, &h->value, age,
+-                                            conf->jitter, conf->jitter_both,
++                                            10, conf->jitter_both,
+                                             draw)
+             == NGX_ERROR)
+         {

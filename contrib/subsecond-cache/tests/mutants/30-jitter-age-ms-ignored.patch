@@ -1,0 +1,12 @@
+Problem 20: the age is taken from Age in whole seconds although Age-Ms is sent.
+--- a/src/http/modules/ngx_http_headers_filter_module.c
++++ b/src/http/modules/ngx_http_headers_filter_module.c
+@@ -379,7 +379,7 @@
+         {
+             v = ngx_atoof(header[i].value.data, header[i].value.len);
+             if (v != NGX_ERROR) {
+-                age = v;
++                age = -1;
+             }
+         }
+     }

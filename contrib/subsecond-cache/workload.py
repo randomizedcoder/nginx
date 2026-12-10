@@ -1,3 +1,5 @@
+# Copyright (C) Dave Seddon
+
 """Measure HLS segment discovery through a shield and an edge on loopback."""
 import argparse
 import concurrent.futures

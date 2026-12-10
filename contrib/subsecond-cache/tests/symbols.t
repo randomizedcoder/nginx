@@ -1,4 +1,7 @@
 #!/usr/bin/perl
+
+# (C) Dave Seddon
+
 use strict;
 use warnings;
 use Test::More;

@@ -81,11 +81,12 @@ ngx_http_cache_fine_refuse(ngx_http_request_t *r, ngx_uint_t status)
         "companion directive is unpaired or invalid",
         "age fields are missing, invalid or inconsistent",
         "age is out of range",
-        "elapsed time is uncertain"
+        "elapsed time is uncertain",
+        "a 304 from a cache had no usable age, the stored age is kept"
     };
     ngx_int_t          skipped;
-    static time_t      last[NGX_HTTP_CACHE_FINE_CLOCK + 1];
-    static ngx_uint_t  left_out[NGX_HTTP_CACHE_FINE_CLOCK + 1];
+    static time_t      last[NGX_HTTP_CACHE_FINE_KEPT + 1];
+    static ngx_uint_t  left_out[NGX_HTTP_CACHE_FINE_KEPT + 1];
 
     if (status == NGX_HTTP_CACHE_FINE_CLOCK) {
         r->cache->fine_clock = 1;
@@ -97,6 +98,13 @@ ngx_http_cache_fine_refuse(ngx_http_request_t *r, ngx_uint_t status)
     skipped = ngx_http_cache_fine_log_due(ngx_time(), &last[status],
                                           &left_out[status]);
     if (skipped < 0) {
+        return;
+    }
+
+    if (status == NGX_HTTP_CACHE_FINE_KEPT) {
+        ngx_log_error(NGX_LOG_INFO, r->pool->log, 0,
+                      "fine cache time: %s, %i similar messages not logged",
+                      reasons[status], skipped);
         return;
     }
 
@@ -501,7 +509,10 @@ ngx_http_fine_validated(ngx_http_request_t *r)
                 continue;
             }
 
-            /* Discard the old age sample even when the 304 omits Age. */
+            /*
+             * The stored Age fields go even when the 304 omits Age.  What
+             * is kept across such a 304 is the birth of the entry.
+             */
             if (ngx_http_fine_name(old[i].key.data, old[i].key.len, "age", 3)
                 || ngx_http_fine_name(old[i].key.data, old[i].key.len,
                                       "age-ms", 6))
@@ -600,7 +611,7 @@ ngx_int_t
 ngx_http_cache_fine_headers(ngx_http_request_t *r)
 {
     int64_t              now, seconds, age, lifetime, window, v[NVALUES];
-    ngx_uint_t           stale;
+    ngx_uint_t           stale, kept;
     ngx_uint_t           i, base;
     ngx_list_part_t     *part;
     ngx_table_elt_t     *h, *ordinary;
@@ -618,6 +629,7 @@ ngx_http_cache_fine_headers(ngx_http_request_t *r)
     ordinary = NULL;
     seconds = NGX_DECLINED;
     age = NGX_DECLINED;
+    kept = 0;
 
     for (part = &u->headers_in.headers.part; part; part = part->next) {
         h = part->elts;
@@ -689,11 +701,25 @@ ngx_http_cache_fine_headers(ngx_http_request_t *r)
         {
             age = 0;
 
-        } else if (u->conf->cache_fine_time != NGX_HTTP_CACHE_FINE_TRUSTED
-                   || age < 0 || seconds != age / 1000)
-        {
+        } else if (u->conf->cache_fine_time != NGX_HTTP_CACHE_FINE_TRUSTED) {
             ngx_http_cache_fine_refuse(r, NGX_HTTP_CACHE_FINE_AGE);
             return NGX_OK;
+
+        } else if (age < 0 || seconds != age / 1000) {
+
+            if (u->fine_validation == NULL) {
+                ngx_http_cache_fine_refuse(r, NGX_HTTP_CACHE_FINE_AGE);
+                return NGX_OK;
+            }
+
+            /*
+             * A cache answered 304 without saying how old its response
+             * is.  Taken as new, the entry would be reused for a whole
+             * lifetime more.  The age it already has is an upper bound
+             * that needs no trust in the sender, so the entry keeps it.
+             */
+            kept = 1;
+            ngx_http_cache_fine_refuse(r, NGX_HTTP_CACHE_FINE_KEPT);
         }
 
         lifetime = v[base + 1] >= 0 ? v[base + 1] : v[base] * 1000;
@@ -707,8 +733,12 @@ ngx_http_cache_fine_headers(ngx_http_request_t *r)
          * to the clock reading above.  The start is a cached reading and
          * can only be early, which overstates the delay.
          */
-        age += (int64_t) (ngx_msec_int_t) (ngx_current_msec - u->start_time);
-        c->fine_birth = now - age;
+        if (!kept) {
+            age += (int64_t) (ngx_msec_int_t)
+                   (ngx_current_msec - u->start_time);
+            c->fine_birth = now - age;
+        }
+
         c->fine_offset = ngx_http_cache_fine_offset();
         c->fine_deadline = c->fine_birth + lifetime;
         if (c->fine_deadline <= 0) {
@@ -752,7 +782,8 @@ ngx_http_cache_fine_headers(ngx_http_request_t *r)
         return NGX_OK;
     }
 
-    c->fine_status = NGX_HTTP_CACHE_FINE_USED;
+    c->fine_status = kept ? NGX_HTTP_CACHE_FINE_KEPT
+                          : NGX_HTTP_CACHE_FINE_USED;
 
     /* Age and Age-Ms come from one estimate, and Age is its floor. */
     if (ngx_http_fine_add(r, coarse, age / 1000) != NGX_OK) {
@@ -779,4 +810,159 @@ ngx_http_cache_fine_headers(ngx_http_request_t *r)
     }
 
     return ngx_http_fine_add(r, fine, age);
+}
+
+
+/*
+ * Move a millisecond value by a random amount within a percentage.
+ * Recipients given the same lifetime at the same moment all revalidate
+ * together; a different value for each spreads them out.
+ *
+ * Only what the recipient has left can be taken away: a lifetime lowered
+ * below the age it is sent with arrives stale, and the recipient asks again
+ * at once.  So the value falls by a share of what is left after the age,
+ * and rises, where it may, by a share of the whole.
+ *
+ * The draw is 32 uniform bits and is scaled, not reduced, so that one
+ * multiplication is enough and its low bits do not need to be good.
+ */
+int64_t
+ngx_http_cache_fine_jitter(int64_t v, int64_t age, ngx_uint_t percent,
+    ngx_uint_t both, uint32_t draw)
+{
+    int64_t   lower, raise;
+    uint64_t  width;
+
+    if (v <= 0 || v > 999999999999999 || percent == 0 || age >= v) {
+        return v;
+    }
+
+    if (percent > 50) {
+        percent = 50;
+    }
+
+    if (age < 0) {
+        age = 0;
+    }
+
+    lower = (v - age) * (int64_t) percent / 100;
+    raise = both ? v * (int64_t) percent / 100 : 0;
+
+    /* Each has to fit 31 bits for the product below to fit 64. */
+    if (lower > 0x7fffffff) {
+        lower = 0x7fffffff;
+    }
+
+    if (raise > 0x7fffffff) {
+        raise = 0x7fffffff;
+    }
+
+    if (lower + raise == 0) {
+        return v;
+    }
+
+    width = (uint64_t) (lower + raise) + 1;
+
+    v = v - lower + (int64_t) (((uint64_t) draw * width) >> 32);
+
+    return v > 999999999999999 ? 999999999999999 : v;
+}
+
+
+/*
+ * Rewrite a Cache-Control line with the argument of each response companion
+ * moved by the same draw.  The age applies to the lifetimes; a stale
+ * window starts where the lifetime ends, so the age takes nothing from it.
+ * The line may share its bytes with the upstream buffer,
+ * which can be written back to the cache file, so the result is a copy.
+ * DECLINED reports a line left as it was.
+ */
+ngx_int_t
+ngx_http_cache_fine_jitter_line(ngx_pool_t *pool, ngx_str_t *value,
+    int64_t age, ngx_uint_t percent, ngx_uint_t both, uint32_t draw)
+{
+    u_char      *p, *end, *copied, *out, *last;
+    int64_t      v, varied;
+    ngx_int_t    rc;
+    ngx_str_t    name, arg;
+    ngx_uint_t   i;
+
+    /* The two lifetimes first. */
+    static ngx_uint_t  companions[] = {
+        MAX_AGE_MS, SHARED_MS, UPDATE_MS, ERROR_MS
+    };
+
+    p = value->data;
+    end = p + value->len;
+    copied = p;
+    out = NULL;
+    last = NULL;
+
+    for ( ;; ) {
+        rc = ngx_http_fine_token(&p, end, &name, &arg);
+
+        if (rc == NGX_DONE) {
+            break;
+        }
+
+        if (rc == NGX_DECLINED) {
+            return NGX_DECLINED;
+        }
+
+        if (arg.len == 0 || arg.len > 15) {
+            continue;
+        }
+
+        for (i = 0; i < 4; i++) {
+            if (ngx_http_fine_name(name.data, name.len,
+                                   (char *) directives[companions[i]].data,
+                                   directives[companions[i]].len))
+            {
+                break;
+            }
+        }
+
+        if (i == 4) {
+            continue;
+        }
+
+        v = ngx_atoof(arg.data, arg.len);
+        if (v == NGX_ERROR) {
+            continue;
+        }
+
+        varied = ngx_http_cache_fine_jitter(v, i < 2 ? age : 0, percent, both,
+                                            draw);
+        if (varied == v) {
+            continue;
+        }
+
+        if (out == NULL) {
+            /*
+             * A companion takes at least twelve bytes of the line and its
+             * argument gains at most one digit.
+             */
+            out = ngx_pnalloc(pool, value->len + value->len / 12 + 1);
+            if (out == NULL) {
+                return NGX_ERROR;
+            }
+
+            last = out;
+        }
+
+        last = ngx_cpymem(last, copied, arg.data - copied);
+        last = ngx_sprintf(last, "%L", varied);
+        copied = arg.data + arg.len;
+    }
+
+    if (out == NULL) {
+        return NGX_DECLINED;
+    }
+
+    last = ngx_cpymem(last, copied, end - copied);
+
+    value->data = out;
+    value->len = last - out;
+
+    return NGX_OK;
 }

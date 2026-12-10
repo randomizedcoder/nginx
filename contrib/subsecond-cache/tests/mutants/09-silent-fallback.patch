@@ -1,14 +1,14 @@
 Pitfall 9: record and log nothing when fine age is not used.
 --- a/src/http/ngx_http_cache_fine.c
 +++ b/src/http/ngx_http_cache_fine.c
-@@ -72,26 +72,10 @@
-         "age is out of range",
-         "elapsed time is uncertain"
+@@ -79,33 +79,10 @@
+         "elapsed time is uncertain",
+         "a 304 from a cache had no usable age, the stored age is kept"
      };
 -    ngx_int_t          skipped;
--    static time_t      last[NGX_HTTP_CACHE_FINE_CLOCK + 1];
--    static ngx_uint_t  left_out[NGX_HTTP_CACHE_FINE_CLOCK + 1];
- 
+-    static time_t      last[NGX_HTTP_CACHE_FINE_KEPT + 1];
+-    static ngx_uint_t  left_out[NGX_HTTP_CACHE_FINE_KEPT + 1];
+-
 -    if (status == NGX_HTTP_CACHE_FINE_CLOCK) {
 -        r->cache->fine_clock = 1;
 -
@@ -22,9 +22,17 @@ Pitfall 9: record and log nothing when fine age is not used.
 -        return;
 -    }
 -
+-    if (status == NGX_HTTP_CACHE_FINE_KEPT) {
+-        ngx_log_error(NGX_LOG_INFO, r->pool->log, 0,
+-                      "fine cache time: %s, %i similar messages not logged",
+-                      reasons[status], skipped);
+-        return;
+-    }
+-
 -    ngx_log_error(NGX_LOG_INFO, r->pool->log, 0,
 -                  "fine cache time not used: %s, "
 -                  "%i similar messages not logged", reasons[status], skipped);
++
 +    (void) r;
 +    (void) reasons;
 +    (void) status;
