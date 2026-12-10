@@ -17,10 +17,23 @@ use Test::More;
 # env: FINE_AGE_HEADER=0 turns proxy_cache_fine_age_header off.
 # FINE_STORED_AGE is the age in ms of a stored fine entry with a 200 ms
 # lifetime.  COARSE_STORED_AGE is the age in seconds of a stored
-# whole-second entry.
+# whole-second entry.  FINE_WALL is the wall clock in ms, FINE_DATE the Date
+# received, and FINE_RESIDENCE serves the entry just stored from the cache
+# that many ms later; the result is then that of the hit.
 
 my $binary = $ENV{FINE_HEADERS_BINARY} // die "Set FINE_HEADERS_BINARY\n";
 my $pair = 'max-age=0, max-age-ms=200';
+
+# Rows with a Date use a wall clock in 2026, so that a Date an hour either
+# side of it is a valid one.
+my $long = 'max-age=1, max-age-ms=1000';
+my $wall = 1796083200000;
+my %date = (
+    now => 'Tue, 01 Dec 2026 00:00:00 GMT',
+    behind => 'Mon, 30 Nov 2026 23:00:00 GMT',
+    ahead => 'Tue, 01 Dec 2026 01:00:00 GMT',
+);
+my $dated = { FINE_WALL => $wall, FINE_RESIDENCE => '40' };
 my @cases = (
     { description => 'origin response delay',
       tags => ['2:positive', '9:positive'],
@@ -383,6 +396,69 @@ my @cases = (
       mode => 1, cc => 'max-age=5', cc2 => '', age => '2', age_ms => '',
       env => { COARSE_STORED_AGE => '1' },
       expected => '0 0 0 coarse 3 - 1' },
+
+    # Problem 23: the fine age is the Age-Ms received plus the request delay
+    # and the time stored.  Date is never used: a whole-second field, from
+    # a clock that is not this cache's, would put the error of both into a
+    # millisecond age.  Each row is a shield, Age-Ms 175 and a 15 ms delay,
+    # served from the cache 40 ms after the fill, so the age sent is 230.
+    # The wall clock is 1 December 2026 00:00:00, plus the milliseconds in
+    # FINE_WALL.
+    { description => 'Date equal to the response time',
+      tags => ['23:positive'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => $date{now} },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date an hour behind',
+      tags => ['23:positive'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => $date{behind} },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date an hour ahead',
+      tags => ['23:positive'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => $date{ahead} },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'no Date',
+      tags => ['23:positive'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => $dated,
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date truncated by 999 ms',
+      tags => ['23:boundary'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_WALL => $wall + 999, FINE_DATE => $date{now} },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date 1 ms behind',
+      tags => ['23:boundary'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_WALL => $wall + 1, FINE_DATE => $date{now} },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'unparseable Date',
+      tags => ['23:corner'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => 'yesterday' },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date at the 1970 epoch',
+      tags => ['23:corner'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => 'Thu, 01 Jan 1970 00:00:00 GMT' },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'Date in the year 9999',
+      tags => ['23:corner'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { %$dated, FINE_DATE => 'Fri, 31 Dec 9999 23:59:59 GMT' },
+      expected => '770 0 0 used 0 230 1' },
+    { description => 'pair from a cache with a skewed Date, at the fill',
+      tags => ['23:negative'],
+      mode => 2, cc => $long, cc2 => '', age => '0', age_ms => '175',
+      env => { FINE_WALL => $wall, FINE_DATE => $date{behind} },
+      expected => '810 0 0 used 0 190 1' },
+    { description => 'inconsistent pair with a correct Date',
+      tags => ['23:negative'],
+      mode => 2, cc => $long, cc2 => '', age => '1', age_ms => '175',
+      env => { FINE_WALL => $wall, FINE_DATE => $date{now} },
+      expected => '0 0 0 fallback:age 1 - 1' },
 );
 for my $case (@cases) {
     local %ENV = (%ENV, %{ $case->{env} // {} });
@@ -411,5 +487,78 @@ for my $case (@validation) {
     chomp(my $result = <$pipe>);
     close $pipe or die "Validation test exited $?";
     is($result, $case->{expected}, $case->{description});
+}
+
+# Problem 24: a fill through a chain of caches.  The first cache is
+# configured "origin" and the others "trusted"; the Age-Ms each one sends is
+# the Age-Ms received by the next.  Each delay is the whole request delay at
+# that cache, which contains the delays of the caches upstream of it: with
+# 30 ms at the shield and 10 ms between caches, the next cache waits 40 ms
+# and the one after it 50 ms.  So an upstream delay is counted once at each
+# cache it passes, which overstates the age and never understates it.
+#
+# A hop with a residence serves the entry from its cache that many ms after
+# the fill.  expected is the Age-Ms sent by each cache, then whether the
+# last one holds the entry as fresh, for the 200 ms lifetime of $pair.
+
+my @tiers = (
+    { description => 'one cache, 30 ms to the origin',
+      tags => ['24:positive'],
+      hops => [{ delay => 30 }],
+      expected => '30 fresh' },
+    { description => 'two caches, 10 ms apart',
+      tags => ['24:positive'],
+      hops => [{ delay => 30 }, { delay => 40 }],
+      expected => '30 70 fresh' },
+    { description => 'three caches, 10 ms apart',
+      tags => ['24:positive'],
+      hops => [{ delay => 30 }, { delay => 40 }, { delay => 50 }],
+      expected => '30 70 120 fresh' },
+    { description => 'zero delays',
+      tags => ['24:boundary'],
+      hops => [{ delay => 0 }, { delay => 0 }, { delay => 0 }],
+      expected => '0 0 0 fresh' },
+    { description => 'counted age equal to the lifetime is stale',
+      tags => ['24:boundary'],
+      hops => [{ delay => 30 }, { delay => 40 }, { delay => 130 }],
+      expected => '30 70 200 stale' },
+    { description => 'counted age one ms below the lifetime is fresh',
+      tags => ['24:boundary'],
+      hops => [{ delay => 30 }, { delay => 40 }, { delay => 129 }],
+      expected => '30 70 199 fresh' },
+    { description => 'no residence: the age is the sum of the nested delays',
+      tags => ['24:corner'],
+      hops => [{ delay => 30, residence => 0 }, { delay => 40, residence => 0 },
+               { delay => 50, residence => 0 }],
+      expected => '30 70 120 fresh' },
+    { description => 'no cache reports less than the Age-Ms it received',
+      tags => ['24:negative'],
+      hops => [{ delay => 30, residence => 150 }, { delay => 10 },
+               { delay => 10 }],
+      expected => '180 190 200 stale' },
+);
+for my $case (@tiers) {
+    my ($mode, $age_ms, @ages, $deadline) = (1, '');
+
+    for my $hop (@{ $case->{hops} }) {
+        local %ENV = (%ENV, FINE_START => '1000',
+            FINE_NOW_MSEC => 1000 + $hop->{delay},
+            defined $hop->{residence}
+                ? (FINE_RESIDENCE => $hop->{residence}) : ());
+        my $age = $age_ms eq '' ? '' : int($age_ms / 1000);
+
+        open my $pipe, '-|', $binary, $mode, $pair, '', $age, $age_ms
+            or die "Run tier test: $!";
+        my $result = <$pipe> // '';
+        close $pipe or die "Tier test exited $?";
+
+        my @f = split ' ', $result;
+        ($deadline, $age_ms) = ($f[0], $f[5]);
+        push @ages, $age_ms;
+        $mode = 2;
+    }
+
+    is(join(' ', @ages, $deadline > 0 ? 'fresh' : 'stale'),
+        $case->{expected}, $case->{description});
 }
 done_testing();
