@@ -185,12 +185,12 @@ echo "== Tagged rows per pitfall =="
 echo "pitfall | positive | negative | boundary | corner"
 files="$root/$tests/headers.t $root/$tests/deadlines.c $root/$tests/clock.c $root/$tests/monotonic.t $root/$tests/zones.t $root/$tests/symbols.t $root/$tests/agevalue.t $root/$tests/jitter.c $root/$tests/jitterconf.t"
 if [ "$integration" = 1 ]; then
-    files="$files $harness/proxy_cache_fine_exposure.t $harness/proxy_cache_fine_resolution.t $harness/proxy_cache_fine_lock.t $harness/proxy_cache_fine_lock_workers.t $harness/proxy_cache_fine_validate.t $harness/proxy_cache_fine_off.t $harness/proxy_cache_fine_jitter.t"
+    files="$files $harness/proxy_cache_fine_exposure.t $harness/proxy_cache_fine_resolution.t $harness/proxy_cache_fine_lock.t $harness/proxy_cache_fine_lock_workers.t $harness/proxy_cache_fine_validate.t $harness/proxy_cache_fine_off.t $harness/proxy_cache_fine_jitter.t $harness/proxy_cache_fine_tiers.t"
 fi
 # shellcheck disable=SC2086
 grep -o -h -E '[0-9]+:(positive|negative|boundary|corner)' $files \
     | awk -F: '{ n[$1 " " $2]++ }
-        END { for (p = 1; p <= 22; p++)
+        END { for (p = 1; p <= 24; p++)
                 printf "%d | %d | %d | %d | %d\n", p, n[p " positive"],
                     n[p " negative"], n[p " boundary"], n[p " corner"] }'
 

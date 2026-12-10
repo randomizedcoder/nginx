@@ -112,10 +112,11 @@ Run these from this directory in the Git checkout:
 nix build
 nix run .#demo
 nix run .#bench -- --output "$PWD/results"
+nix run .#dates
 nix develop -c sh -c 'cd "$NGINX_TESTS" && prove proxy_cache*.t'
 ```
 
-The integration tests are `proxy_cache_fine*.t` on the `http-cache-millisecond-freshness` branch of [randomizedcoder/nginx-tests](https://github.com/randomizedcoder/nginx-tests/tree/http-cache-millisecond-freshness), a fork of the nginx test suite. The flake pins that branch. The tests start local nginx processes and are skipped on a binary without the new directives. The upgrade test needs `TEST_NGINX_BASELINE`, which the default shell sets. For the native comparison and header tests, run these commands at the nginx repository root on Darwin with the system compiler:
+The integration tests are `proxy_cache_fine*.t` on the `fine-age-clocks` branch of [randomizedcoder/nginx-tests](https://github.com/randomizedcoder/nginx-tests/tree/fine-age-clocks), a fork of the nginx test suite. The flake pins that branch, at `74b4837`. The tests start local nginx processes and are skipped on a binary without the new directives. The upgrade test needs `TEST_NGINX_BASELINE`, which the default shell sets. For the native comparison and header tests, run these commands at the nginx repository root on Darwin with the system compiler:
 
 ```sh
 auto/configure --without-http_rewrite_module --without-http_gzip_module
@@ -186,6 +187,17 @@ The mutants for the age on a 304 have the tags 21 (2 positive, 3 negative, 2 bou
 |---|---|---|---|
 | 31 | A 304 from a cache without a usable age drops the stored age | 16 integration | Caught |
 | 32 | An entry stored with a base of `max-age=0` cannot answer 304 | 5 integration | Caught |
+
+The draft forbids using `Date` in a fine age, and states that a fill through several caches counts the upstream delays once at each cache. Tag 23 (6 positive, 2 negative, 2 boundary, 4 corner rows) checks that `Date` has no effect: equal, an hour either side, absent, truncated by 999 ms, unparseable, 1970 and 9999. Tag 24 (5 positive, 2 negative, 5 boundary, 1 corner) checks the sum across caches: 30, 70 and 120 ms through one, two and three caches 30 ms from the origin and 10 ms apart. The rows are in `headers.t` and `proxy_cache_fine_tiers.t`. Result on 9 December 2026, the two patches alone:
+
+| Patch | Mistake put back | Rows that failed | Result |
+|---|---|---|---|
+| 33 | The age is the larger of the corrected age and one from `Date` (RFC 9111's apparent_age) | 58 (4 unit, 54 integration) | Caught |
+| 34 | The received `Age-Ms` is dropped and only the request delay counted | 57 (27 unit, 30 integration) | Caught |
+
+A `Date` ahead of the clock, or 1 ms behind, does not catch patch 33, as expected: apparent_age is then at most the corrected age.
+
+`workload.py dates` (`nix run .#dates`) runs the scripted HLS players of the benchmark as a test. Each row of its `DATE_ROWS` table alters the origin's `Date`: an hour behind, an hour ahead, one second behind, in 1970, not parseable, absent. With `max-age=0, max-age-ms=200` the edge has to answer at least half of the playlist reloads from its cache, no playlist may carry an `Age-Ms` of a second or more, and players have to find a new segment within 1500 ms at the 95th percentile. One negative row checks that a `Date` an hour ahead does not make `max-age=0` reusable. It takes about 80 seconds. All 8 rows pass; with patch 33 applied, 7 fail, including the row with the origin's own `Date`, where the edge answered 15% of reloads from its cache instead of 79%. It is not part of `mutants.sh`.
 
 On the unpatched source that run passed 97 `deadlines` rows, 9 `clock` rows, 76 `jitter` rows, 94 `headers.t` rows, 8 `monotonic.t` rows, 10 `zones.t` rows, 10 `agevalue.t` rows, 20 `jitterconf.t` rows, 4 `symbols.t` rows and 517 integration tests.
 

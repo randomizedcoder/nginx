@@ -1,0 +1,21 @@
+Problem 23: the fine age is the larger of the apparent age from Date and the corrected age.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -736,6 +736,17 @@
+         if (!kept) {
+             age += (int64_t) (ngx_msec_int_t)
+                    (ngx_current_msec - u->start_time);
++
++            if (u->headers_in.date) {
++                time_t  date;
++
++                date = ngx_parse_http_time(u->headers_in.date->value.data,
++                                           u->headers_in.date->value.len);
++                if (date != NGX_ERROR && now - (int64_t) date * 1000 > age) {
++                    age = now - (int64_t) date * 1000;
++                }
++            }
++
+             c->fine_birth = now - age;
+         }
+ 

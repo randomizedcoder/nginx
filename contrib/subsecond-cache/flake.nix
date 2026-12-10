@@ -32,8 +32,8 @@
       harness = builtins.fetchGit {
         # Fork of nginx/nginx-tests carrying the proxy_cache_fine*.t tests.
         url = "https://github.com/randomizedcoder/nginx-tests.git";
-        ref = "http-cache-millisecond-freshness";
-        rev = "f1a4d8b39c0268cbd6159c4c55083fbc12c1e2a3";
+        ref = "fine-age-clocks";
+        rev = "74b48375841cff13c44484ce4e5380da5656ddeb";
       };
       experiment = name: pkgs.writeShellApplication {
         inherit name;
@@ -58,6 +58,7 @@
       apps = each (system: p: {
         demo = p.app "demo";
         bench = p.app "bench";
+        dates = p.app "dates";
         layers = { type = "app"; program = "${p.layers}/bin/layers"; };
       });
       devShells = each (system: p: {

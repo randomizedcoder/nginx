@@ -1,0 +1,12 @@
+Problem 24: the Age-Ms received is dropped, so a cache reports only its own request delay.
+--- a/src/http/ngx_http_cache_fine.c
++++ b/src/http/ngx_http_cache_fine.c
+@@ -734,7 +734,7 @@
+          * can only be early, which overstates the delay.
+          */
+         if (!kept) {
+-            age += (int64_t) (ngx_msec_int_t)
++            age = (int64_t) (ngx_msec_int_t)
+                    (ngx_current_msec - u->start_time);
+             c->fine_birth = now - age;
+         }
